@@ -1,16 +1,16 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <ArduinoOTA.h>
 #include "secrets.h" 
 
 // ================= CONFIG =================
 
 #define PROX_PIN 13
-#define LED_PIN 12
 
 // Sensor timing
 const unsigned long TOP_HOLD_MS = 200;
 const unsigned long BOTTOM_HOLD_MS = 400;
-const unsigned long STARTUP_IGNORE_MS = 1500;
+const unsigned long STARTUP_IGNORE_MS = 2000;
 
 // Set completion rule
 const unsigned long SET_COMPLETE_IDLE_MS = 10000;
@@ -21,6 +21,8 @@ const char* LOG_URL = "http://192.168.1.208:8003/api/logs";
 // Use secrets (no hardcoded credentials)
 const char* WIFI_SSID = SECRET_WIFI_SSID;
 const char* WIFI_PASSWORD = SECRET_WIFI_PASSWORD;
+const char* OTA_HOSTNAME = "pullup-counter";
+const char* OTA_PASSWORD = SECRET_OTA_PASSWORD;
 
 
 // ================= STATE =================
@@ -45,6 +47,7 @@ int currentSetReps = 0;
 unsigned long lastRepTime = 0;
 bool setInProgress = false;
 bool setSent = false;
+bool otaReady = false;
 
 
 // ================= HELPERS =================
@@ -65,11 +68,34 @@ void setState(RepState newState) {
   }
 }
 
-void blinkLed(unsigned long durationMs = 50) {
-  digitalWrite(LED_PIN, HIGH);
-  delay(durationMs);
-  digitalWrite(LED_PIN, LOW);
+void setupOTA() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  ArduinoOTA.setHostname(OTA_HOSTNAME);
+  ArduinoOTA.setPassword(OTA_PASSWORD);
+
+  ArduinoOTA.onStart([]() {
+    Serial.println("[OTA] Update start");
+  });
+
+  ArduinoOTA.onEnd([]() {
+    Serial.println("[OTA] Update complete");
+  });
+
+  ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
+    Serial.printf("[OTA] Progress: %u%%\r", (progress * 100U) / total);
+  });
+
+  ArduinoOTA.onError([](ota_error_t error) {
+    Serial.printf("[OTA] Error[%u]\n", error);
+  });
+
+  ArduinoOTA.begin();
+  otaReady = true;
+  Serial.print("[OTA] Ready. Hostname: ");
+  Serial.println(OTA_HOSTNAME);
 }
+
 
 void connectToWiFi() {
   WiFi.mode(WIFI_STA);
@@ -88,8 +114,10 @@ void connectToWiFi() {
   if (WiFi.status() == WL_CONNECTED) {
     Serial.print("WiFi connected. IP: ");
     Serial.println(WiFi.localIP());
+    setupOTA();
   } else {
     Serial.println("WiFi connection failed");
+    otaReady = false;
   }
 }
 
@@ -142,8 +170,6 @@ void onRepCounted() {
   Serial.print(repCount);
   Serial.print(" set=");
   Serial.println(currentSetReps);
-
-  blinkLed(50);
 }
 
 void maybeCompleteSet() {
@@ -176,7 +202,6 @@ void setup() {
   Serial.begin(115200);
 
   pinMode(PROX_PIN, INPUT);
-  pinMode(LED_PIN, OUTPUT);
 
   Serial.println("Pullup Rep Counter Initialized");
 
@@ -191,6 +216,10 @@ void setup() {
 
 void loop() {
   unsigned long now = millis();
+
+  if (otaReady) {
+    ArduinoOTA.handle();
+  }
 
   if (WiFi.status() != WL_CONNECTED) {
     static unsigned long lastReconnectAttempt = 0;
